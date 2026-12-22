@@ -57,7 +57,6 @@ export async function transcribeChunk({ file, startMs, speaker, modelPath, vadPa
   let json;
   try { json = await localWhisper(wav, outBase, modelPath, vadPath); }
   catch (e) { console.warn('local whisper failed, using speaches:', e.message); json = await speachesWhisper(wav); }
-  // shortcut: the .webm is kept and the wav/json dropped; revisit if audio retention needs a setting.
   await Promise.all([fs.rm(wav, { force: true }), fs.rm(outBase + '.json', { force: true })]);
   return parseWhisperJson(json, { offsetMs: startMs, speaker });
 }

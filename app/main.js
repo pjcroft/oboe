@@ -39,7 +39,7 @@ ipcMain.handle('delete', async (e, id) => {
   const { data } = await loadMeeting(config.recordingsDir, id);
   const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), {
     type: 'warning', buttons: ['Cancel', 'Move to Trash'], defaultId: 0, cancelId: 0,
-    message: `Delete "${data.title || 'Untitled meeting'}"?`, detail: 'Its audio, transcript and notes move to the Trash.',
+    message: `Delete "${data.title || 'Untitled meeting'}"?`, detail: 'Its transcript, notes and any remaining audio move to the Trash.',
   });
   if (response !== 1) return false;
   await Promise.all([recovery, ...pending]); // don't pull the folder out from under a transcription

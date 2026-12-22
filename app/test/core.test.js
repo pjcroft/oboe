@@ -50,6 +50,17 @@ test('recover transcribes only unfinished chunks and tolerates a torn log line',
   assert.equal(await fs.readFile(path.join(s.dir, 'transcript.md'), 'utf8'), 'Me: x\n');
 });
 
+test('audio is deleted once transcribed and kept when transcription fails', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mg-'));
+  const s = await openSession(dir, '2026-01-03T00-00-00-000Z');
+  const file = await saveChunk(s, { track: 'mic', index: 0, startMs: 0, bytes: [1] });
+  await assert.rejects(processChunk(s, { file }, async () => { throw new Error('whisper down'); }));
+  await fs.access(file);
+  await processChunk(s, { file }, async () => [{ start: 0, end: 1, speaker: 'Me', text: 'x' }]);
+  await assert.rejects(fs.access(file), { code: 'ENOENT' });
+  assert.equal((await reload(s))[0].text, 'x');
+});
+
 test('prompt includes typed notes and labelled transcript', () => {
   const p = buildPrompt({ typedNotes: 'budget', segments: [{ start: 0, end: 1, speaker: 'Me', text: 'hello' }] });
   assert.match(p[1].content, /budget/);

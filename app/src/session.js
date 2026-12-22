@@ -30,7 +30,7 @@ export function processChunk(session, { file, modelPath, vadPath }, transcribe =
     const speaker = track === 'mic' ? 'Me' : 'Them';
     const segs = await transcribe({ file, startMs: Number(start), speaker, modelPath, vadPath });
     if (segs.length) await fs.appendFile(session.log, segs.map((s) => JSON.stringify(s)).join('\n') + '\n');
-    await fs.writeFile(file + '.done', '');
+    await fs.rm(file, { force: true }); // only after the text is on disk; a failure above keeps the audio for retry
     return segs;
   });
   queue = job.catch(() => {});
@@ -46,7 +46,7 @@ export async function recover(root, models, transcribe) {
     const names = new Set(await fs.readdir(session.dir));
     let n = 0;
     for (const name of names) {
-      if (!name.endsWith('.webm') || names.has(name + '.done')) continue;
+      if (!name.endsWith('.webm') || names.has(name + '.done')) continue; // .done: audio kept by earlier versions
       const file = path.join(session.dir, name);
       try { await processChunk(session, { file, ...models }, transcribe); n++; }
       catch (e) { console.error('recovery failed, audio kept:', file, e.message); }
