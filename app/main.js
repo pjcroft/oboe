@@ -1,0 +1,93 @@
+import { app, BrowserWindow, ipcMain, session as eSession, desktopCapturer, dialog, shell } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { config } from './config.js';
+import { ensureModel, ensureVad } from './src/transcribe.js';
+import { openSession, saveChunk, processChunk, reload, recover, writeTranscript } from './src/session.js';
+import { enhanceNotes } from './src/notes.js';
+import { listMeetings, loadMeeting, saveEnv, copyMeetings, deleteMeeting } from './src/library.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+let sess, modelPath, vadPath;
+let recovery = Promise.resolve();
+const pending = new Set(); // in-flight chunk jobs, so Stop can wait for them
+
+// Same trick Granola uses: answer getDisplayMedia with system-audio loopback (found in its index.js).
+function enableLoopback() {
+  eSession.defaultSession.setDisplayMediaRequestHandler((_req, cb) => {
+    desktopCapturer.getSources({ types: ['screen'] }).then((s) => cb({ video: s[0], audio: 'loopback' }));
+  });
+}
+
+app.whenReady().then(async () => {
+  enableLoopback();
+  const models = { modelPath: await ensureModel(), vadPath: await ensureVad() };
+  ({ modelPath, vadPath } = models);
+  const win = new BrowserWindow({ width: 1100, height: 760, minWidth: 600, minHeight: 500, backgroundColor: '#f2e8d3', titleBarStyle: 'hiddenInset', webPreferences: { preload: path.join(here, 'preload.cjs') } });
+  win.loadFile(path.join(here, 'renderer/index.html'));
+  recovery = recover(config.recordingsDir, models).catch((e) => console.error('recovery:', e.message));
+}).catch((e) => { dialog.showErrorBox('Oboe could not start', e.message); app.quit(); });
+
+const save = (name, text) => fs.writeFile(path.join(sess.dir, name), text);
+
+ipcMain.handle('start', async () => { sess = await openSession(config.recordingsDir); return sess.id; });
+ipcMain.handle('list', () => listMeetings(config.recordingsDir));
+ipcMain.handle('open', async (_e, id) => { const m = await loadMeeting(config.recordingsDir, id); sess = m.session; return m.data; });
+ipcMain.handle('title', (_e, text) => save('title.txt', text));
+ipcMain.handle('delete', async (e, id) => {
+  const { data } = await loadMeeting(config.recordingsDir, id);
+  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), {
+    type: 'warning', buttons: ['Cancel', 'Move to Trash'], defaultId: 0, cancelId: 0,
+    message: `Delete "${data.title || 'Untitled meeting'}"?`, detail: 'Its audio, transcript and notes move to the Trash.',
+  });
+  if (response !== 1) return false;
+  await Promise.all([recovery, ...pending]); // don't pull the folder out from under a transcription
+  await deleteMeeting(config.recordingsDir, id, (dir) => shell.trashItem(dir));
+  if (sess?.id === id) sess = undefined;
+  return true;
+});
+ipcMain.handle('folder', async () => { await fs.mkdir(config.recordingsDir, { recursive: true }); return shell.openPath(config.recordingsDir); });
+ipcMain.handle('chooseFolder', async (e) => {
+  const picked = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: 'Where to save recordings and notes', defaultPath: config.recordingsDir, properties: ['openDirectory', 'createDirectory'] });
+  if (picked.canceled) return null;
+  const dir = picked.filePaths[0];
+  await Promise.all([recovery, ...pending]); // let transcriptions finish writing before copying
+  const copied = await copyMeetings(config.recordingsDir, dir);
+  await saveEnv(path.join(here, '.env'), { MG_RECORDINGS_DIR: dir });
+  config.recordingsDir = dir;
+  sess = undefined;
+  return { dir, copied };
+});
+
+// The key is write-only: the window learns whether one is set, never its value.
+ipcMain.handle('settings', () => ({ model: config.openrouter.model === 'REPLACE_ME' ? '' : config.openrouter.model, hasKey: !!process.env[config.openrouter.keyEnv], dir: config.recordingsDir }));
+ipcMain.handle('saveSettings', async (_e, { model, key }) => {
+  const values = {};
+  if (model.trim()) values.MG_NOTES_MODEL = model.trim();
+  if (key.trim()) values[config.openrouter.keyEnv] = key.trim();
+  await saveEnv(path.join(here, '.env'), values);
+  Object.assign(process.env, values);
+  if (values.MG_NOTES_MODEL) config.openrouter.model = values.MG_NOTES_MODEL;
+});
+
+// startMs is chunk start relative to meeting start; Me = mic, Them = system audio.
+ipcMain.handle('chunk', async (_e, chunk) => {
+  const file = await saveChunk(sess, chunk);
+  const job = processChunk(sess, { file, modelPath, vadPath })
+    .catch((err) => console.error('chunk failed (audio kept, retried next launch):', file, err.message))
+    .finally(() => pending.delete(job));
+  pending.add(job);
+});
+
+// Live view reads what is done so far; it must not wait on the queue.
+ipcMain.handle('transcript', () => reload(sess));
+ipcMain.handle('typed', (_e, text) => save('typed.md', text));
+ipcMain.handle('notes', async (_e, typedNotes) => {
+  await Promise.all(pending);
+  const segments = await writeTranscript(sess);
+  if (!segments.length && !typedNotes.trim()) throw new Error('Nothing was transcribed. Check mic and System Audio Recording permissions.');
+  const notes = await enhanceNotes({ typedNotes, segments });
+  await save('notes.md', notes);
+  return notes;
+});

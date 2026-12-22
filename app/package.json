@@ -1,0 +1,10 @@
+{
+  "name": "my-granola",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": { "postinstall": "sh scripts/mac-setup.sh",
+    "start": "open -n node_modules/electron/dist/Electron.app --args \"$PWD\"", "test": "node --test test/*.test.js" },
+  "devDependencies": { "electron": "^45.8.2" }
+}

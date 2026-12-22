@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+<title>Oboe</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <span class="brand">Oboe</span>
+  <span id="status" role="status">Ready</span>
+</header>
+<main>
+  <nav aria-label="Meetings">
+    <button id="new">+ New meeting</button>
+    <ul id="meetings"></ul>
+    <button id="open-settings">Settings</button>
+  </nav>
+  <section class="doc">
+    <p class="date" id="date"></p>
+    <input id="title" aria-label="Meeting title" placeholder="Untitled meeting">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-mine" aria-selected="true" aria-controls="typed">My notes</button>
+      <button role="tab" id="tab-ai" aria-selected="false" aria-controls="out">AI notes</button>
+    </div>
+    <p id="err" role="alert"></p>
+    <textarea id="typed" aria-label="My notes" placeholder="Jot down what matters. The rest comes from the transcript."></textarea>
+    <article id="out" aria-live="polite" hidden></article>
+    <button id="retry" hidden>Retry notes</button>
+  </section>
+  <aside aria-label="Transcript">
+    <h2>Transcript</h2>
+    <div id="tx"></div>
+    <p class="empty" id="empty">Lines appear here about every 30 seconds while you record.</p>
+  </aside>
+</main>
+<dialog id="settings" aria-labelledby="settings-h">
+  <form method="dialog">
+    <h2 id="settings-h">Settings</h2>
+    <label>Notes model<input id="model" placeholder="openai/gpt-6-luna" autocomplete="off" spellcheck="false"></label>
+    <label>OpenRouter API key<input id="key" type="password" autocomplete="off"></label>
+    <p class="hint">Recordings, transcripts and notes save automatically.</p>
+    <p class="hint">Saved in <span id="dir"></span></p>
+    <button type="button" id="choose">Change folder…</button>
+    <button type="button" id="folder">Show folder</button>
+    <p class="hint" id="folder-msg" role="status"></p>
+    <div class="actions"><button value="cancel">Cancel</button><button value="save" class="primary">Save</button></div>
+  </form>
+</dialog>
+<footer>
+  <div class="bar">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="timer">00:00</span>
+    <button id="go" class="primary">Start recording</button>
+    <button id="stop" class="stop" hidden disabled>Stop &amp; make notes</button>
+  </div>
+</footer>
+<script src="view.js"></script>
+<script src="app.js"></script>
+</html>
