@@ -4,11 +4,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The app is launched with `open`, which drops shell env vars, so secrets and overrides come from .env.
-try { process.loadEnvFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '.env')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+const codeDir = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = process.env.MG_DATA_DIR ?? path.join(os.homedir(), 'Library/Application Support/my-granola');
+const envPath = codeDir.includes('.app/Contents/Resources') ? path.join(dataDir, '.env') : path.join(codeDir, '.env');
+try { process.loadEnvFile(envPath); } catch (e) { if (e.code !== 'ENOENT') throw e; }
 export const config = {
-  dataDir: process.env.MG_DATA_DIR ?? path.join(os.homedir(), 'Library/Application Support/my-granola'),
+  dataDir,
+  envPath,
   // Meetings (audio, transcript, notes), one folder each. Changeable in Settings; models stay in dataDir.
-  recordingsDir: process.env.MG_RECORDINGS_DIR || path.join(process.env.MG_DATA_DIR ?? path.join(os.homedir(), 'Library/Application Support/my-granola'), 'sessions'),
+  recordingsDir: process.env.MG_RECORDINGS_DIR || path.join(dataDir, 'sessions'),
   whisperBin: process.env.MG_WHISPER_BIN ?? '/opt/homebrew/bin/whisper-cli', // shortcut: bundle whisper.cpp when we ship
   ffmpegBin: process.env.MG_FFMPEG_BIN ?? '/opt/homebrew/bin/ffmpeg', // `open` also drops Homebrew from PATH
   vadName: 'ggml-silero-v5.1.2.bin', // whisper-cli --vad does nothing without this model

@@ -75,7 +75,7 @@ ipcMain.handle('chooseFolder', async (e) => {
   const dir = picked.filePaths[0];
   await Promise.all([recovery, ...pending]); // let transcriptions finish writing before copying
   const copied = await copyMeetings(config.recordingsDir, dir);
-  await saveEnv(path.join(here, '.env'), { MG_RECORDINGS_DIR: dir });
+  await saveEnv(config.envPath, { MG_RECORDINGS_DIR: dir });
   config.recordingsDir = dir;
   sess = undefined;
   return { dir, copied };
@@ -87,7 +87,7 @@ ipcMain.handle('saveSettings', async (_e, { model, key }) => {
   const values = {};
   if (model.trim()) values.MG_NOTES_MODEL = model.trim();
   if (key.trim()) values[config.openrouter.keyEnv] = key.trim();
-  await saveEnv(path.join(here, '.env'), values);
+  await saveEnv(config.envPath, values);
   Object.assign(process.env, values);
   if (values.MG_NOTES_MODEL) config.openrouter.model = values.MG_NOTES_MODEL;
 });
