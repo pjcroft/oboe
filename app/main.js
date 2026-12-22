@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { ensureModel, ensureVad } from './src/transcribe.js';
 import { openSession, saveChunk, processChunk, reload, recover, writeTranscript } from './src/session.js';
-import { enhanceNotes } from './src/notes.js';
+import { enhanceNotes, complete } from './src/notes.js';
+import { taskPrompt, parseTasks, saveExtracted, editTask, listTasks } from './src/tasks.js';
+import { gather, askPrompt, briefPrompt } from './src/recall.js';
 import { listMeetings, loadMeeting, saveEnv, copyMeetings, deleteMeeting } from './src/library.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +26,7 @@ app.whenReady().then(async () => {
   enableLoopback();
   const models = { modelPath: await ensureModel(), vadPath: await ensureVad() };
   ({ modelPath, vadPath } = models);
-  const win = new BrowserWindow({ width: 1100, height: 760, minWidth: 600, minHeight: 500, backgroundColor: '#f2e8d3', titleBarStyle: 'hiddenInset', webPreferences: { preload: path.join(here, 'preload.cjs') } });
+  const win = new BrowserWindow({ width: 1100, height: 760, minWidth: 600, minHeight: 500, backgroundColor: '#ded6c0', titleBarStyle: 'hiddenInset', webPreferences: { preload: path.join(here, 'preload.cjs') } });
   win.loadFile(path.join(here, 'renderer/index.html'));
   recovery = recover(config.recordingsDir, models).catch((e) => console.error('recovery:', e.message));
 }).catch((e) => { dialog.showErrorBox('Oboe could not start', e.message); app.quit(); });
@@ -35,6 +37,25 @@ ipcMain.handle('start', async () => { sess = await openSession(config.recordings
 ipcMain.handle('list', () => listMeetings(config.recordingsDir));
 ipcMain.handle('open', async (_e, id) => { const m = await loadMeeting(config.recordingsDir, id); sess = m.session; return m.data; });
 ipcMain.handle('title', (_e, text) => save('title.txt', text));
+ipcMain.handle('customer', (_e, text) => save('customer.txt', text));
+ipcMain.handle('tasks', () => listTasks(config.recordingsDir));
+ipcMain.handle('editTask', (_e, { meeting, id, patch }) => editTask(config.recordingsDir, meeting, id, patch));
+
+const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local time
+const numbered = (meetings) => meetings.map(({ text, ...m }, i) => ({ ...m, n: i + 1 }));
+ipcMain.handle('ask', async (_e, { question, customer }) => {
+  const { meetings, omitted } = await gather(config.recordingsDir, customer);
+  if (!meetings.length) throw new Error('There are no meeting notes to search yet.');
+  const answer = await complete(askPrompt(question, meetings, today()));
+  return { answer, sources: numbered(meetings), omitted };
+});
+ipcMain.handle('brief', async (_e, customer) => {
+  const { meetings, omitted } = await gather(config.recordingsDir, customer);
+  if (!customer || !meetings.length) throw new Error('No notes for this customer yet.');
+  const open = (await listTasks(config.recordingsDir)).filter((t) => !t.done && t.meeting.customer === customer);
+  const brief = await complete(briefPrompt(customer, meetings, open, today()));
+  return { brief, sources: numbered(meetings), omitted };
+});
 ipcMain.handle('delete', async (e, id) => {
   const { data } = await loadMeeting(config.recordingsDir, id);
   const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(e.sender), {
@@ -87,7 +108,14 @@ ipcMain.handle('notes', async (_e, typedNotes) => {
   await Promise.all(pending);
   const segments = await writeTranscript(sess);
   if (!segments.length && !typedNotes.trim()) throw new Error('Nothing was transcribed. Check mic and System Audio Recording permissions.');
+  const { id } = sess;
   const notes = await enhanceNotes({ typedNotes, segments });
   await save('notes.md', notes);
-  return notes;
+  // Notes are already safe on disk; a failed task pull is reported, not fatal.
+  let taskError = '';
+  try {
+    const date = new Date(id.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$/, 'T$1:$2:$3.$4Z')).toLocaleDateString('en-CA');
+    await saveExtracted(config.recordingsDir, id, parseTasks(await complete(taskPrompt({ notes, date }))));
+  } catch (e) { taskError = e.message; }
+  return { notes, taskError };
 });

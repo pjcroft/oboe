@@ -3,33 +3,75 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
 <title>Oboe</title>
 <link rel="stylesheet" href="style.css">
-<header>
-  <span class="brand">Oboe</span>
-  <span id="status" role="status">Ready</span>
-</header>
+<nav aria-label="Oboe">
+  <div class="brand"><img src="../assets/icon.svg" alt=""><div><b>Oboe</b><small>RECORD · NOTES · RECALL</small></div></div>
+  <form id="ask-form" role="search"><input id="ask" aria-label="Ask your meetings" placeholder="Ask your meetings…" autocomplete="off"></form>
+  <button id="new">+ New meeting</button>
+  <button class="item" id="nav-tasks">Commitments <span class="badge" id="badge" hidden></span></button>
+  <button class="item" id="nav-brief">Briefs</button>
+  <h2 class="lab">Meetings</h2>
+  <div id="meetings"></div>
+  <button id="open-settings">Settings</button>
+</nav>
 <main>
-  <nav aria-label="Meetings">
-    <button id="new">+ New meeting</button>
-    <ul id="meetings"></ul>
-    <button id="open-settings">Settings</button>
-  </nav>
-  <section class="doc">
-    <p class="date" id="date"></p>
-    <input id="title" aria-label="Meeting title" placeholder="Untitled meeting">
-    <div class="tabs" role="tablist">
-      <button role="tab" id="tab-mine" aria-selected="true" aria-controls="typed">My notes</button>
-      <button role="tab" id="tab-ai" aria-selected="false" aria-controls="out">AI notes</button>
+  <header>
+    <span id="crumb"></span>
+    <span class="end"><span id="status" role="status">Ready</span><button class="btn" id="prep" hidden>Prepare brief</button><button class="btn" id="copy" hidden>Copy notes</button></span>
+  </header>
+
+  <div class="view" id="view-meeting">
+    <section class="doc">
+      <input id="title" aria-label="Meeting title" placeholder="Untitled meeting">
+      <div class="meta">
+        <input id="customer" aria-label="Customer or project" placeholder="Add customer / project" list="customers" autocomplete="off">
+        <datalist id="customers"></datalist>
+        <span id="date"></span>
+      </div>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-mine" aria-selected="true" aria-controls="typed">My notes</button>
+        <button role="tab" id="tab-ai" aria-selected="false" aria-controls="out">AI notes</button>
+      </div>
+      <p id="err" role="alert"></p>
+      <textarea class="card" id="typed" aria-label="My notes" placeholder="Jot down what matters. The rest comes from the transcript."></textarea>
+      <article class="card" id="out" aria-live="polite" hidden></article>
+      <button class="btn" id="retry" hidden>Retry notes</button>
+      <div class="rec">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="timer">00:00</span>
+        <button id="go" class="btn primary">Start recording</button>
+        <button id="stop" class="btn primary" hidden disabled>Stop &amp; make notes</button>
+      </div>
+    </section>
+    <aside aria-label="Transcript">
+      <h2 class="lab">Transcript</h2>
+      <div id="tx"></div>
+      <p class="empty" id="empty">Lines appear here about every 30 seconds while you record.</p>
+    </aside>
+  </div>
+
+  <div class="view page" id="view-tasks" hidden>
+    <div class="head"><h1>Commitments</h1><select id="tasks-customer" aria-label="Customer"></select></div>
+    <p class="hint" id="tasks-sum" role="status"></p>
+    <div class="cols">
+      <section class="card"><h2 class="lab">Mine</h2><ul id="mine"></ul></section>
+      <section class="card"><h2 class="lab">Theirs</h2><ul id="theirs"></ul></section>
     </div>
-    <p id="err" role="alert"></p>
-    <textarea id="typed" aria-label="My notes" placeholder="Jot down what matters. The rest comes from the transcript."></textarea>
-    <article id="out" aria-live="polite" hidden></article>
-    <button id="retry" hidden>Retry notes</button>
-  </section>
-  <aside aria-label="Transcript">
-    <h2>Transcript</h2>
-    <div id="tx"></div>
-    <p class="empty" id="empty">Lines appear here about every 30 seconds while you record.</p>
-  </aside>
+  </div>
+
+  <div class="view page" id="view-ask" hidden>
+    <div class="head"><h1 id="ask-q">Ask your meetings</h1><select id="ask-customer" aria-label="Search in"></select></div>
+    <p class="hint">Your question and past meeting notes are sent to OpenRouter.</p>
+    <article class="card" id="answer" aria-live="polite" hidden></article>
+    <div class="sources" id="ask-sources"></div>
+  </div>
+
+  <div class="view page" id="view-brief" hidden>
+    <div class="head"><h1>Brief</h1><span><select id="brief-customer" aria-label="Customer"></select> <button class="btn primary" id="make-brief">Make brief</button></span></div>
+    <p class="hint" id="brief-hint">Pick a customer. Their past meeting notes are sent to OpenRouter.</p>
+    <section class="card" id="brief-open" hidden><h2 class="lab">Open commitments</h2><ul id="brief-tasks"></ul></section>
+    <article class="card" id="brief" aria-live="polite" hidden></article>
+    <div class="sources" id="brief-sources"></div>
+  </div>
 </main>
 <dialog id="settings" aria-labelledby="settings-h">
   <form method="dialog">
@@ -38,20 +80,12 @@
     <label>OpenRouter API key<input id="key" type="password" autocomplete="off"></label>
     <p class="hint">Transcripts and notes save automatically. Audio is deleted once transcribed.</p>
     <p class="hint">Saved in <span id="dir"></span></p>
-    <button type="button" id="choose">Change folder…</button>
-    <button type="button" id="folder">Show folder</button>
+    <button type="button" class="btn" id="choose">Change folder…</button>
+    <button type="button" class="btn" id="folder">Show folder</button>
     <p class="hint" id="folder-msg" role="status"></p>
-    <div class="actions"><button value="cancel">Cancel</button><button value="save" class="primary">Save</button></div>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button value="save" class="btn primary">Save</button></div>
   </form>
 </dialog>
-<footer>
-  <div class="bar">
-    <span class="dot" aria-hidden="true"></span>
-    <span id="timer">00:00</span>
-    <button id="go" class="primary">Start recording</button>
-    <button id="stop" class="stop" hidden disabled>Stop &amp; make notes</button>
-  </div>
-</footer>
 <script src="view.js"></script>
 <script src="app.js"></script>
 </html>

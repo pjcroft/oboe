@@ -57,6 +57,7 @@ $('go').onclick = async () => {
     running = true; $('stop').disabled = false;
     if ($('typed').value) await window.mg.typed($('typed').value);
     if ($('title').value) await window.mg.title($('title').value);
+    if ($('customer').value) await window.mg.customer($('customer').value.trim());
     refresh();
     const t0 = Date.now();
     setRecording(true, t0);
@@ -88,29 +89,73 @@ $('tab-mine').onclick = () => showTab('mine');
 $('tab-ai').onclick = () => showTab('ai');
 const day = (d) => new Date(d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
-// No switching meetings while one is recording or being written up.
+// No switching meetings or views while one is recording or being written up.
+// shortcut: all navigation locks; allow browsing during a call if that is wanted.
+let locked = false;
 function lock(on) {
-  $('go').disabled = $('new').disabled = $('open-settings').disabled = on;
+  locked = on;
+  for (const id of ['go', 'new', 'open-settings', 'nav-tasks', 'nav-brief', 'ask', 'prep']) $(id).disabled = on;
   $('meetings').inert = on;
+  document.querySelector('nav').classList.toggle('locked', on);
+}
+
+let meetings = [], view = 'meeting';
+const shut = new Set(); // customer groups the user has folded
+const nameOf = (m) => m.title || 'Untitled meeting';
+const customersOf = () => [...new Set(meetings.map((m) => m.customer).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+function meetingRow(m) {
+  const li = el('li'), b = el('button', '', 'open');
+  const time = new Date(m.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  b.append(el('span', nameOf(m)), el('small', time));
+  b.setAttribute('aria-current', view === 'meeting' && m.id === current);
+  b.onclick = () => openMeeting(m.id);
+  const edit = el('button', '✎', 'act'), del = el('button', '✕', 'act');
+  edit.title = 'Rename'; edit.setAttribute('aria-label', 'Rename ' + nameOf(m));
+  del.title = 'Delete'; del.setAttribute('aria-label', 'Delete ' + nameOf(m));
+  edit.onclick = async () => { await openMeeting(m.id); $('title').select(); $('title').focus(); };
+  del.onclick = () => removeMeeting(m.id);
+  li.append(b, edit, del);
+  return li;
 }
 
 async function refresh() {
-  const meetings = await window.mg.list();
-  $('meetings').replaceChildren(...meetings.map((m) => {
-    const li = el('li'), b = el('button');
-    const time = new Date(m.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    b.append(el('span', m.title || 'Untitled meeting'), el('small', time));
-    b.setAttribute('aria-current', m.id === current);
-    b.onclick = () => openMeeting(m.id);
-    const name = m.title || 'Untitled meeting';
-    const edit = el('button', '✎', 'act'), del = el('button', '✕', 'act');
-    edit.title = 'Rename'; edit.setAttribute('aria-label', 'Rename ' + name);
-    del.title = 'Delete'; del.setAttribute('aria-label', 'Delete ' + name);
-    edit.onclick = async () => { await openMeeting(m.id); $('title').select(); $('title').focus(); };
-    del.onclick = () => removeMeeting(m.id);
-    li.append(b, edit, del);
-    return li;
+  meetings = await window.mg.list();
+  const names = customersOf();
+  const groups = [...names, ''].map((name) => [name, meetings.filter((m) => m.customer === name)]).filter(([, list]) => list.length);
+  $('meetings').replaceChildren(...groups.map(([name, list]) => {
+    const d = el('details'), ul = el('ul');
+    d.open = !shut.has(name);
+    d.ontoggle = () => (d.open ? shut.delete(name) : shut.add(name));
+    ul.append(...list.map(meetingRow));
+    d.append(el('summary', name || 'No customer'), ul);
+    return d;
   }));
+  $('customers').replaceChildren(...names.map((n) => new Option(n)));
+  updateBadge(await window.mg.tasks());
+  crumb();
+}
+
+function updateBadge(tasks) {
+  const n = tasks.filter((t) => !t.done).length;
+  $('badge').textContent = n;
+  $('badge').hidden = !n;
+}
+
+function crumb() {
+  const meeting = view === 'meeting';
+  const names = { tasks: 'Commitments', ask: 'Ask', brief: 'Briefs' };
+  $('crumb').textContent = meeting ? [$('customer').value.trim(), $('title').value.trim() || 'New meeting'].filter(Boolean).join(' / ') : names[view];
+  $('prep').hidden = !meeting || !current || !$('customer').value.trim();
+  $('copy').hidden = !meeting || !$('out').querySelector('h3, p, ul');
+}
+
+function show(name) {
+  view = name;
+  for (const v of ['meeting', 'tasks', 'ask', 'brief']) $('view-' + v).hidden = v !== name;
+  $('nav-tasks').setAttribute('aria-current', name === 'tasks');
+  $('nav-brief').setAttribute('aria-current', name === 'brief');
+  crumb();
 }
 
 async function removeMeeting(id) {
@@ -118,26 +163,29 @@ async function removeMeeting(id) {
     if (!(await window.mg.remove(id))) return;
     if (id === current) blank();
     $('status').textContent = 'Moved to Trash';
+    if (view === 'tasks') renderTasks();
   } catch (e) { $('err').textContent = 'Could not delete: ' + e.message; }
   refresh();
 }
 
 function blank() {
   current = null;
-  $('title').value = $('typed').value = $('err').textContent = '';
+  $('title').value = $('typed').value = $('customer').value = $('err').textContent = '';
   $('tx').replaceChildren(); $('out').replaceChildren();
   $('retry').hidden = true;
   $('timer').textContent = '00:00';
   $('date').textContent = day(Date.now());
   showTab('mine');
+  show('meeting');
 }
 
 async function openMeeting(id) {
+  if (locked) return;
   const m = await window.mg.open(id);
   blank();
   current = id;
   $('date').textContent = day(m.date);
-  $('title').value = m.title; $('typed').value = m.typed;
+  $('title').value = m.title; $('typed').value = m.typed; $('customer').value = m.customer;
   renderTranscript($('tx'), m.segments);
   if (m.notes) { renderNotes($('out'), m.notes); showTab('ai'); }
   $('retry').textContent = m.notes ? 'Redo notes' : 'Make notes';
@@ -147,9 +195,10 @@ async function openMeeting(id) {
 
 $('title').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
 $('new').onclick = () => { blank(); refresh(); };
+$('customer').onchange = async () => { if (current) await window.mg.customer($('customer').value.trim()); refresh(); };
 // Before the first recording there is no meeting on disk yet; Start saves what was typed.
 $('typed').oninput = () => { if (current) window.mg.typed($('typed').value); };
-$('title').oninput = () => { if (current) window.mg.title($('title').value).then(refresh); };
+$('title').oninput = () => { if (current) window.mg.title($('title').value).then(refresh); else crumb(); };
 
 $('open-settings').onclick = async () => {
   const s = await window.mg.settings();
@@ -188,11 +237,17 @@ async function makeNotes() {
   showTab('ai');
   $('status').textContent = 'Writing notes…';
   $('out').textContent = 'Working…';
-  try { renderNotes($('out'), await window.mg.notes($('typed').value)); $('retry').textContent = 'Redo notes'; $('retry').hidden = false; }
+  try {
+    const { notes, taskError } = await window.mg.notes($('typed').value);
+    renderNotes($('out'), notes);
+    if (taskError) $('err').textContent = 'Notes saved, but commitments could not be pulled: ' + taskError + '. Redo notes to try again.';
+    $('retry').textContent = 'Redo notes'; $('retry').hidden = false;
+  }
   catch (e) { $('out').textContent = 'Notes failed: ' + e.message; $('retry').textContent = 'Retry notes'; $('retry').hidden = false; }
   renderTranscript($('tx'), await window.mg.transcript());
   $('status').textContent = 'Saved';
   lock(false);
+  crumb();
   refresh();
 }
 
@@ -208,3 +263,128 @@ $('stop').onclick = async () => {
   await makeNotes();
 };
 $('retry').onclick = makeNotes;
+
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText($('out').innerText);
+  $('status').textContent = 'Copied';
+};
+
+// ---- Commitments ----
+const today = () => new Date().toLocaleDateString('en-CA');
+const shortDate = (d) => new Date(d.length === 10 ? d + 'T12:00' : d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+function fillCustomers(select, first) {
+  const was = select.value, names = customersOf();
+  select.replaceChildren(new Option(first, ''), ...names.map((n) => new Option(n)));
+  select.value = names.includes(was) ? was : '';
+}
+
+function taskRow(t, redraw) {
+  const li = el('li', '', 'task' + (t.done ? ' done' : ''));
+  const box = el('input'), what = el('input', '', 'what'), body = el('div'), meta = el('small');
+  box.type = 'checkbox'; box.checked = t.done; box.setAttribute('aria-label', 'Done: ' + t.text);
+  what.value = t.text; what.setAttribute('aria-label', 'Commitment');
+  const save = async (patch) => {
+    try { await window.mg.editTask({ meeting: t.meeting.id, id: t.id, patch }); }
+    catch (e) { $('status').textContent = 'Could not save: ' + e.message; }
+    redraw();
+  };
+  box.onchange = () => save({ done: box.checked });
+  what.onchange = () => save({ text: what.value });
+  const from = el('button', `${nameOf(t.meeting)}, ${shortDate(t.meeting.date)}`);
+  from.onclick = () => openMeeting(t.meeting.id);
+  meta.append([t.meeting.customer, t.owner === 'theirs' && t.who].filter(Boolean).map((s) => s + ' · ').join(''), from);
+  if (t.due) {
+    const late = !t.done && t.due < today();
+    meta.append(' · ', el('span', late ? `Overdue, due ${shortDate(t.due)}` : `due ${shortDate(t.due)}`, late ? 'overdue' : ''));
+  }
+  const remove = el('button', '✕', 'act');
+  remove.title = 'Remove'; remove.setAttribute('aria-label', 'Remove ' + t.text);
+  remove.onclick = () => save({ removed: true });
+  body.append(what, meta);
+  li.append(box, body, remove);
+  return li;
+}
+
+async function renderTasks() {
+  const all = await window.mg.tasks();
+  updateBadge(all);
+  fillCustomers($('tasks-customer'), 'All customers');
+  const only = $('tasks-customer').value;
+  // open first, soonest due first, then newest meeting
+  const tasks = all.filter((t) => !only || t.meeting.customer === only)
+    .sort((a, b) => a.done - b.done || (a.due || '9999').localeCompare(b.due || '9999') || b.meeting.id.localeCompare(a.meeting.id));
+  for (const owner of ['mine', 'theirs']) {
+    const rows = tasks.filter((t) => t.owner === owner).map((t) => taskRow(t, renderTasks));
+    $(owner).replaceChildren(...(rows.length ? rows : [el('li', 'Nothing here yet.', 'empty')]));
+  }
+  const open = tasks.filter((t) => !t.done);
+  $('tasks-sum').textContent = `${open.length} open · ${open.filter((t) => t.due && t.due < today()).length} overdue · pulled from your meeting notes`;
+}
+$('nav-tasks').onclick = async () => { show('tasks'); await refresh(); renderTasks(); };
+$('tasks-customer').onchange = renderTasks;
+
+// ---- Ask and brief ----
+function sources(box, list, text, omitted) {
+  const cited = new Set([...text.matchAll(/\[([\d,\s]+)\]/g)].flatMap((m) => m[1].split(',').map(Number)));
+  box.replaceChildren(...list.filter((s) => cited.has(s.n)).map((s) => {
+    const b = el('button', `[${s.n}] ${nameOf(s)}, ${shortDate(s.date)}`, 'btn');
+    b.onclick = () => openMeeting(s.id);
+    return b;
+  }));
+  if (omitted) box.append(el('p', `${omitted} older meeting(s) did not fit and were not searched.`, 'hint'));
+}
+
+let asked = 0; // a slow old answer must never replace a newer one
+async function runAsk() {
+  const question = $('ask').value.trim();
+  if (!question) return;
+  const mine = ++asked;
+  fillCustomers($('ask-customer'), 'All meetings');
+  show('ask');
+  $('ask-q').textContent = question;
+  $('ask-sources').replaceChildren();
+  $('answer').hidden = false; $('answer').textContent = 'Searching your meetings…';
+  try {
+    const r = await window.mg.ask({ question, customer: $('ask-customer').value });
+    if (mine !== asked) return;
+    renderNotes($('answer'), r.answer);
+    sources($('ask-sources'), r.sources, r.answer, r.omitted);
+  } catch (e) { if (mine === asked) $('answer').textContent = 'Could not answer: ' + e.message; }
+}
+$('ask-form').onsubmit = (e) => { e.preventDefault(); runAsk(); };
+$('ask-customer').onchange = runAsk;
+
+let briefed = 0;
+async function showBrief(customer) {
+  briefed++;
+  $('brief').hidden = $('brief-open').hidden = true;
+  $('brief-sources').replaceChildren();
+  show('brief');
+  await refresh();
+  fillCustomers($('brief-customer'), 'Choose a customer');
+  if (customer !== undefined) $('brief-customer').value = customer;
+}
+async function renderOpen(customer) {
+  const open = (await window.mg.tasks()).filter((t) => !t.done && t.meeting.customer === customer);
+  $('brief-tasks').replaceChildren(...open.map((t) => taskRow(t, () => renderOpen(customer))));
+  $('brief-open').hidden = !open.length;
+}
+async function makeBrief() {
+  const customer = $('brief-customer').value;
+  if (!customer) return;
+  const mine = ++briefed;
+  $('brief-sources').replaceChildren();
+  $('brief').hidden = false; $('brief').textContent = 'Writing your brief…';
+  try {
+    await renderOpen(customer);
+    const r = await window.mg.brief(customer);
+    if (mine !== briefed) return;
+    renderNotes($('brief'), r.brief);
+    sources($('brief-sources'), r.sources, r.brief, r.omitted);
+  } catch (e) { if (mine === briefed) $('brief').textContent = 'Could not make the brief: ' + e.message; }
+}
+$('nav-brief').onclick = () => showBrief();
+$('prep').onclick = async () => { await showBrief($('customer').value.trim()); makeBrief(); };
+$('make-brief').onclick = makeBrief;
+$('brief-customer').onchange = () => { briefed++; $('brief').hidden = $('brief-open').hidden = true; $('brief-sources').replaceChildren(); };

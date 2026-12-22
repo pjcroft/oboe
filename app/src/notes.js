@@ -8,7 +8,9 @@ export function buildPrompt({ typedNotes, segments }) {
   ];
 }
 
-export async function enhanceNotes(input) {
+export const enhanceNotes = (input) => complete(buildPrompt(input));
+
+export async function complete(messages) {
   const { model, keyEnv } = config.openrouter;
   const key = process.env[keyEnv];
   if (!key) throw new Error(`${keyEnv} is not set`);
@@ -16,7 +18,7 @@ export async function enhanceNotes(input) {
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages: buildPrompt(input) }),
+    body: JSON.stringify({ model, messages }),
   });
   if (!res.ok) throw new Error(`openrouter ${res.status}: ${await res.text()}`);
   return (await res.json()).choices[0].message.content;

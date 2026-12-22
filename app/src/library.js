@@ -19,15 +19,16 @@ export async function listMeetings(root) {
   for (const id of ids.filter((i) => MEETING_ID.test(i)).sort().reverse()) {
     const names = await fs.readdir(path.join(root, id)).catch(() => []);
     if (!names.length) continue;
-    found.push({ id, date: dateOf(id), title: (await read(path.join(root, id, 'title.txt'))).trim() });
+    const [title, customer] = await Promise.all(['title.txt', 'customer.txt'].map((f) => read(path.join(root, id, f))));
+    found.push({ id, date: dateOf(id), title: title.trim(), customer: customer.trim() });
   }
   return found;
 }
 
 export async function loadMeeting(root, id) {
   const session = await openSession(root, assertId(id));
-  const [title, typed, notes] = await Promise.all(['title.txt', 'typed.md', 'notes.md'].map((f) => read(path.join(session.dir, f))));
-  return { session, data: { id, date: dateOf(id), title: title.trim(), typed, notes, segments: await reload(session) } };
+  const [title, typed, notes, customer] = await Promise.all(['title.txt', 'typed.md', 'notes.md', 'customer.txt'].map((f) => read(path.join(session.dir, f))));
+  return { session, data: { id, date: dateOf(id), title: title.trim(), customer: customer.trim(), typed, notes, segments: await reload(session) } };
 }
 
 // Trash, never erase: `trash` is Electron's shell.trashItem, so a deleted meeting can be put back.
